@@ -176,7 +176,7 @@ public class FiaditoDataSeeder {
         var diego = member(bId, "87654321", "Diego Salazar Cruz", "912345678", "Calle Las Magnolias 77, Los Olivos", "800", "diego.salazar@correo.pe", actor, actorName);
         var jorge = member(bId, "98765432", "Jorge Castillo Rojas", "934567812", "Av. Carlos Izaguirre 1500, Los Olivos", "800", "jorge.castillo@correo.pe", actor, actorName);
         var maria = member(bId, "23456789", "María López Gómez", "967812345", "Jr. Huánuco 410, San Martín de Porres", "700", null, actor, actorName);
-        member(bId, "30567891", "Valeria Núñez Soto", "978123456", "Calle Los Cedros 59, Los Olivos", "1000", null, actor, actorName);
+        var valeria = member(bId, "30567891", "Valeria Núñez Soto", "978123456", "Calle Los Cedros 59, Los Olivos", "1000", null, actor, actorName);
         members.handle(new ChangeMemberStatusCommand(bId, maria.getId(), RecordStatus.INACTIVO), actor, actorName);
 
         // Jorge: 2 × Nitro-Tech Performance 4 lb (S/ 640) en 4 cuotas a TEA 24 %; pagó la cuota 1 con 2 días de atraso (mora TEA 60 %)
@@ -192,6 +192,10 @@ public class FiaditoDataSeeder {
                 LocalDateTime.of(2026, 10, 12, 17, 15), PaymentMode.PAGO_UNICO, 1, "0.18", actor, actorName);
         // Ana: 4 × Combo Hidratación (S/ 400) en 4 cuotas a TEA 22 %
         sale(bId, ana, hydration, 4, LocalDateTime.of(2026, 10, 20, 18, 30), PaymentMode.CUOTAS, 4, "0.22", actor, actorName);
+        // Valeria: ON Gold Standard Whey 5 lb (S/ 449) en 6 cuotas a TEA 24 % con 2 quincenas de gracia total
+        // (30/10 y 15/11 no paga y el interés se capitaliza; luego 4 cuotas fijas del 30/11 al 15/01)
+        sale(bId, valeria, productByName.get("Optimum Nutrition|Proteína Gold Standard 100% Whey 5 lb sabor Double Rich Chocolate"), 1,
+                LocalDateTime.of(2026, 10, 22, 16, 0), PaymentMode.CUOTAS, 6, 2, "0.24", actor, actorName);
         // Carla queda sin compras para ejecutar CP07 (juego 1) desde la web
         log.debug("Socio para CP07: {}", carla.getFullName());
     }
@@ -217,8 +221,14 @@ public class FiaditoDataSeeder {
 
     private CreditSale sale(Long bId, Member member, Product product, int quantity, LocalDateTime when, PaymentMode mode, int n,
                             String tea, Long actor, String actorName) {
+        return sale(bId, member, product, quantity, when, mode, n, 0, tea, actor, actorName);
+    }
+
+    /** @param grace quincenas de gracia total (dentro de n) */
+    private CreditSale sale(Long bId, Member member, Product product, int quantity, LocalDateTime when, PaymentMode mode, int n,
+                            int grace, String tea, Long actor, String actorName) {
         return sales.handle(new RegisterSaleCommand(bId, new SaleRequest(member.getId(), product.getId(), quantity, when, mode, n,
-                RatePeriod.TEA, new BigDecimal(tea))), actor, actorName);
+                RatePeriod.TEA, new BigDecimal(tea), grace)), actor, actorName);
     }
 
     /** Paga una cuota con su total; si está vencida usa la tasa moratoria por defecto (TEA 60 %). */

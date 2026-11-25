@@ -42,6 +42,17 @@ En Swagger: ejecuta `POST /api/v1/auth/login`, copia el `token` y pégalo en **A
   Se puede cambiar después con `PATCH /ventas/{id}/tasa`: las cuotas pagadas no cambian y las pendientes se recalculan desde su saldo.
 - **Plan con interés (método francés, cuota fija)**: `i = TEQ = (1 + TEP)^(15/N) − 1`; `C = P · i / (1 − (1 + i)^−n)`;
   `I_k = SI_k · i`; `A_k = C − I_k`. De 1 a 8 cuotas quincenales; la última cuota absorbe el redondeo. Un pago único lleva una quincena de interés.
+- **Periodo de gracia total** (`nGracia`, de 0 a 2 quincenas, dentro de `nCuotas` y dejando al menos una cuota que pague): en esas
+  quincenas no se paga (cuota 0, estado `GRACIA`) y el interés se capitaliza (`SF = SI + I`); la cuota fija se calcula sobre el saldo
+  capitalizado con `n − g` quincenas. Las quincenas de gracia no son obligaciones (no aparecen en el corte ni en Registrar pago) y el
+  interés capitalizado pasa a ser capital. Ejemplo (Valeria): S/ 449, TEA 24 %, 6 cuotas con 2 de gracia → saldo 457.12, cuota S/ 116.86.
+- **Modificar una venta registrada** (simular antes de aplicar): `POST /ventas/{id}/simulacion` devuelve la venta actual, cómo
+  quedaría (plan completo) y la mora de cada cuota a una `fechaPagoSimulada` con una tasa moratoria (TEA 60 % por defecto; solo
+  para ver). `PUT /ventas/{id}` aplica el cambio y lo registra en la BITACORA. Sin pagos se puede cambiar todo (producto y cantidad =
+  capital, fecha de compra, modalidad, número de cuotas, plazo de gracia y tasa) con las mismas validaciones de una venta nueva;
+  con cuotas pagadas solo cambian la tasa y el número de cuotas pendientes (las pagadas no cambian). Una venta pagada no se modifica.
+- **Días de atraso**: las obligaciones (`diasAtraso`), las cuotas del plan y la venta informan los días desde el vencimiento si está
+  vencida y sin pagar (o los días con que se pagó).
 - Cortes: días 10 y 25 hasta las 23:59. Pagos: días 15 y 30 (o el último día del mes).
 - **Tasa moratoria al pagar, solo si está vencido**: se coloca en Registrar pago (TEA 60 % por defecto; TEA equivalente mínima 40 %).
   `TED = (1 + TEP)^(1/N) − 1`; `Imor = D × ((1 + TED)^dm − 1)`. El pago debe ser igual al total; se imputa mora → interés → capital.

@@ -9,7 +9,9 @@ import pe.edu.upc.fiadito.platform.credit.domain.model.entities.Installment;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.DebtStatus;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.InstallmentSchedule;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.PaymentMode;
+import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.SaleChangeSimulation;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.SaleSimulation;
+import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.ScheduleRow;
 import pe.edu.upc.fiadito.platform.shared.domain.exceptions.BusinessRuleException;
 import pe.edu.upc.fiadito.platform.shared.domain.model.aggregates.AuditableAbstractAggregateRoot;
 import pe.edu.upc.fiadito.platform.shared.domain.model.valueobjects.EffectiveRate;
@@ -27,6 +29,9 @@ import java.util.List;
  * Agregado VENTA: compra al crédito de un socio con su tasa efectiva y su plan de pagos (CUOTA).
  * La tasa se pacta en cada venta (TEA equivalente entre 15 % y 27 %) y se puede cambiar después:
  * las cuotas pagadas no cambian y las pendientes se recalculan desde su saldo.
+ * Puede empezar con hasta 2 quincenas de gracia total (cuota 0, el interés se capitaliza).
+ * Después de registrada se puede modificar (ModificarVenta) tras simular el cambio: todo si aún no hay pagos; solo la tasa y
+ * el número de cuotas pendientes si ya hay cuotas pagadas.
  */
 @Entity
 @Table(name = "venta")
@@ -64,6 +69,10 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
 
     @Column(name = "n_cuotas", nullable = false)
     private Integer installmentCount;
+
+    /** Quincenas de gracia total al inicio del plan (0 a 2, dentro de n_cuotas). */
+    @Column(name = "n_gracia")
+    private Integer graceCount;
 
     /** Tasa efectiva pactada en la venta: periodo y valor. */
     @Enumerated(EnumType.STRING)
@@ -115,6 +124,7 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
         this.purchaseDateTime = purchaseDateTime;
         this.paymentMode = s.paymentMode();
         this.installmentCount = s.installmentCount();
+        this.graceCount = s.graceCount();
         this.ratePeriod = s.ratePeriod();
         this.rateValue = s.rateValue();
         this.periodRate = s.periodRate();
@@ -128,6 +138,11 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
 
     public boolean isPaid() {
         return status == DebtStatus.PAGADA;
+    }
+
+    /** Quincenas de gracia total (0 si la venta no tiene). */
+    public int grace() {
+        return graceCount == null ? 0 : graceCount;
     }
 
     public boolean isInInstallments() {
@@ -147,11 +162,21 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
         return paymentDate.isBefore(today) ? DebtStatus.EN_MORA : DebtStatus.PENDIENTE;
     }
 
-    /** Capital pendiente (lo que cuenta para el límite de crédito): amortizaciones sin pagar o el monto del pago único. */
+    /** Días de atraso a una fecha: los del pago único vencido o los de la cuota vencida más antigua (0 si no hay). */
+    public int lateDaysOn(LocalDate today) {
+        if (isPaid()) return 0;
+        if (isInInstallments()) return installments.stream().mapToInt(i -> i.lateDaysOn(today)).max().orElse(0);
+        return paymentDate.isBefore(today) ? (int) java.time.temporal.ChronoUnit.DAYS.between(paymentDate, today) : 0;
+    }
+
+    /**
+     * Capital pendiente (lo que cuenta para el límite de crédito): amortizaciones sin pagar o el monto del pago único.
+     * Con gracia total el interés capitalizado pasa a ser capital, así que también cuenta (igual que en el estado de cuenta).
+     */
     public BigDecimal pendingCapital() {
         if (isPaid()) return BigDecimal.ZERO;
         if (!isInInstallments()) return amount;
-        return installments.stream().filter(i -> !i.isPaid()).map(Installment::getAmortization).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return installments.stream().filter(i -> !i.isSettled()).map(Installment::getAmortization).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     public Installment installment(Long installmentId) {
@@ -161,7 +186,8 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
 
     /**
      * CambiarTasa: aplica una nueva tasa efectiva. Las cuotas pagadas se mantienen; las pendientes se recalculan
-     * con el método francés sobre su saldo de capital, en sus mismas fechas.
+     * con el método francés sobre su saldo de capital, en sus mismas fechas. Si todavía no se pagó ninguna cuota,
+     * se recalcula el plan completo (incluido el interés capitalizado de las quincenas de gracia).
      */
     public void changeRate(EffectiveRate rate) {
         if (isPaid()) throw new BusinessRuleException("La venta ya está pagada; su tasa no se puede cambiar.");
@@ -174,13 +200,63 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
             this.installmentAmount = totalToPay;
             return;
         }
-        var pending = installments.stream().filter(i -> !i.isPaid()).sorted(Comparator.comparing(Installment::getNumber)).toList();
-        var balance = pending.stream().map(Installment::getAmortization).reduce(BigDecimal.ZERO, BigDecimal::add);
-        var rows = InstallmentSchedule.build(balance, periodRate, pending.stream().map(Installment::getDueDate).toList());
+        var ordered = installments.stream().sorted(Comparator.comparing(Installment::getNumber)).toList();
+        List<Installment> pending;
+        List<ScheduleRow> rows;
+        if (ordered.stream().noneMatch(Installment::isPaid)) {
+            pending = ordered;
+            rows = InstallmentSchedule.build(amount, periodRate, ordered.stream().map(Installment::getDueDate).toList(), grace());
+        } else {
+            pending = ordered.stream().filter(i -> !i.isSettled()).toList();
+            var balance = pending.stream().map(Installment::getAmortization).reduce(BigDecimal.ZERO, BigDecimal::add);
+            rows = InstallmentSchedule.build(balance, periodRate, pending.stream().map(Installment::getDueDate).toList());
+        }
         for (int k = 0; k < pending.size(); k++) pending.get(k).reschedule(rows.get(k));
-        this.installmentAmount = rows.getFirst().amount();
+        this.installmentAmount = rows.stream().filter(row -> !row.grace()).findFirst().orElseThrow().amount();
         this.interestTotal = installments.stream().map(Installment::getInterest).reduce(BigDecimal.ZERO, BigDecimal::add);
         this.totalToPay = installments.stream().map(Installment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * ModificarVenta: aplica un cambio ya simulado y válido. Sin pagos se rehace toda la venta (capital, fecha, modalidad,
+     * cuotas, gracia y tasa); con cuotas pagadas solo cambian la tasa y las cuotas pendientes. Las cuotas que se mantienen
+     * reutilizan su fila (mismo número), las sobrantes se eliminan y las nuevas se agregan.
+     */
+    public void applyChange(SaleChangeSimulation change, Long productId, Integer quantity, LocalDateTime purchaseDateTime) {
+        if (!change.isValid()) throw new BusinessRuleException(change.errors().getFirst());
+        if (isPaid()) throw new BusinessRuleException("La venta ya está pagada; no se puede modificar.");
+        var s = change.plan();
+        if (change.fullRebuild()) {
+            this.productId = productId;
+            this.quantity = quantity;
+            this.listPrice = s.listPrice();
+            this.amount = s.amount();
+            this.purchaseDateTime = purchaseDateTime;
+            this.paymentMode = s.paymentMode();
+            this.paymentDate = s.paymentDate();
+            this.graceCount = s.graceCount();
+        }
+        this.installmentCount = s.installmentCount();
+        this.ratePeriod = s.ratePeriod();
+        this.rateValue = s.rateValue();
+        this.periodRate = s.periodRate();
+        this.installmentAmount = s.installmentAmount();
+        this.interestTotal = s.interestTotal();
+        this.totalToPay = s.totalToPay();
+
+        var replaceable = installments.stream().filter(i -> !change.keptNumbers().contains(i.getNumber())).toList();
+        var byNumber = new java.util.HashMap<Integer, Installment>();
+        replaceable.forEach(i -> byNumber.put(i.getNumber(), i));
+        var targetNumbers = new java.util.HashSet<Integer>();
+        for (var row : s.schedule()) {
+            if (change.keptNumbers().contains(row.number())) continue;
+            targetNumbers.add(row.number());
+            var existing = byNumber.get(row.number());
+            if (existing != null) existing.replan(row);
+            else installments.add(new Installment(row));
+        }
+        installments.removeIf(i -> replaceable.contains(i) && !targetNumbers.contains(i.getNumber()));
+        installments.sort(Comparator.comparing(Installment::getNumber));
     }
 
     /** MarcarObligacionPagada: la cuota (o el pago único) y la venta cuando todo está pagado. */
@@ -189,8 +265,9 @@ public class CreditSale extends AuditableAbstractAggregateRoot<CreditSale> {
             if (installmentId == null) throw new BusinessRuleException("Indica la cuota que se paga.");
             var installment = installment(installmentId);
             if (installment.isPaid()) throw new BusinessRuleException("Esta cuota ya fue pagada.");
+            if (installment.isGrace()) throw new BusinessRuleException("Esta cuota es de gracia: no se paga.");
             installment.markPaid();
-            if (installments.stream().allMatch(Installment::isPaid)) status = DebtStatus.PAGADA;
+            if (installments.stream().allMatch(Installment::isSettled)) status = DebtStatus.PAGADA;
         } else {
             if (isPaid()) throw new BusinessRuleException("Esta compra ya fue pagada.");
             status = DebtStatus.PAGADA;

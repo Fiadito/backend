@@ -13,7 +13,8 @@ import java.util.List;
 
 /**
  * Servicio de dominio: valida la compra y calcula el pago único o el plan de pagos con interés (módulo 7.6).
- * La tasa efectiva se elige en cada venta; su TEQ es la tasa de cada cuota quincenal.
+ * La tasa efectiva se elige en cada venta; su TEQ es la tasa de cada cuota quincenal. En cuotas puede tener hasta
+ * 2 quincenas de gracia total.
  */
 public final class SaleSimulator {
 
@@ -31,7 +32,7 @@ public final class SaleSimulator {
         if (!errors.isEmpty()) {
             if (rateError != null) errors.add(rateError);
             return new SaleSimulation(errors, null, null, request.paymentMode(), 0, null, null, request.ratePeriod(), request.rateValue(),
-                    null, null, null, null, null, List.of(), memberDebt, null);
+                    null, null, null, null, null, List.of(), memberDebt, null, request.grace());
         }
 
         var amount = Rounding.money(product.getListPrice().multiply(BigDecimal.valueOf(request.quantity())));
@@ -50,22 +51,25 @@ public final class SaleSimulator {
         if (inInstallments && (count < 1 || count > member.getMaxInstallments()))
             errors.add("Número de cuotas no permitido (de 1 a " + member.getMaxInstallments() + ").");
         if (rateError != null) errors.add(rateError);
+        int grace = request.grace();
+        var graceError = CreditPolicy.graceError(request.paymentMode(), count, grace);
+        if (graceError != null) errors.add(graceError);
 
         var paymentDate = PaymentCalendar.firstPaymentDate(request.purchaseDateTime());
         var cutoff = PaymentCalendar.cutoffOf(request.purchaseDateTime());
         if (rateError != null) {
             return new SaleSimulation(errors, product.getListPrice(), amount, request.paymentMode(), count, cutoff, paymentDate,
-                    request.ratePeriod(), request.rateValue(), null, null, null, null, null, List.of(), memberDebt, available);
+                    request.ratePeriod(), request.rateValue(), null, null, null, null, null, List.of(), memberDebt, available, grace);
         }
 
         var rate = new EffectiveRate(request.ratePeriod(), request.rateValue());
         var periodRate = rate.toPeriod(RatePeriod.TEQ);
-        var validCount = count >= 1 && count <= CreditPolicy.MAX_INSTALLMENTS;
+        var validCount = count >= 1 && count <= CreditPolicy.MAX_INSTALLMENTS && graceError == null;
         List<ScheduleRow> schedule = List.of();
         BigDecimal installment = null, interest = null, total = null;
         if (inInstallments && validCount) {
-            schedule = InstallmentSchedule.build(amount, periodRate, paymentDate, count);
-            installment = schedule.getFirst().amount();
+            schedule = InstallmentSchedule.build(amount, periodRate, paymentDate, count, grace);
+            installment = schedule.stream().filter(row -> !row.grace()).findFirst().orElseThrow().amount();
             interest = schedule.stream().map(ScheduleRow::interest).reduce(BigDecimal.ZERO, BigDecimal::add);
             total = schedule.stream().map(ScheduleRow::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         } else if (!inInstallments) {
@@ -74,6 +78,7 @@ public final class SaleSimulator {
             installment = total;
         }
         return new SaleSimulation(errors, product.getListPrice(), amount, request.paymentMode(), count, cutoff, paymentDate,
-                rate.period(), rate.value(), periodRate, rate.toAnnual(), installment, interest, total, schedule, memberDebt, available);
+                rate.period(), rate.value(), periodRate, rate.toAnnual(), installment, interest, total, schedule, memberDebt, available,
+                inInstallments ? grace : 0);
     }
 }

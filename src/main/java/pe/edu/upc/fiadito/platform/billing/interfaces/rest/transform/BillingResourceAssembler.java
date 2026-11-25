@@ -25,7 +25,8 @@ public class BillingResourceAssembler {
                 sale.getQuantity(), sale.getPurchaseDateTime(), sale.getAmount(), o.label(),
                 installment == null ? 1 : installment.getNumber(), sale.getInstallmentCount(), o.dueDate(),
                 installment == null ? sale.getAmount() : installment.getOpeningBalance(), o.interest(), o.capital(), o.amount(),
-                installment == null ? BigDecimal.ZERO.setScale(2) : installment.getClosingBalance(), o.statusOn(today).name());
+                installment == null ? BigDecimal.ZERO.setScale(2) : installment.getClosingBalance(), o.statusOn(today).name(),
+                o.lateDaysOn(today));
     }
 
     public static PendingObligationResource toResource(PendingObligation p, Map<Long, String> memberNames, Map<Long, String> productNames,

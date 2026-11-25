@@ -12,12 +12,13 @@ import java.util.List;
  *
  * @param periodRate TEQ: tasa efectiva quincenal de la venta (la que se usa en cada cuota)
  * @param annualRate TEA equivalente de la tasa de la venta
+ * @param graceCount quincenas de gracia total (dentro de installmentCount)
  */
 public record SaleSimulation(List<String> errors, BigDecimal listPrice, BigDecimal amount, PaymentMode paymentMode,
                              int installmentCount, LocalDate cutoffDate, LocalDate paymentDate, RatePeriod ratePeriod,
                              BigDecimal rateValue, BigDecimal periodRate, BigDecimal annualRate, BigDecimal installmentAmount,
                              BigDecimal interestTotal, BigDecimal totalToPay, List<ScheduleRow> schedule, BigDecimal memberDebt,
-                             BigDecimal availableCredit) {
+                             BigDecimal availableCredit, int graceCount) {
     public boolean isValid() {
         return errors.isEmpty();
     }

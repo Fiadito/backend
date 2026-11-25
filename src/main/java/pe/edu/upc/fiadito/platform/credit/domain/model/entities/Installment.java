@@ -13,6 +13,7 @@ import java.time.LocalDate;
 
 /**
  * Entidad CUOTA: una cuota quincenal del plan de pagos de una venta (interés + amortización).
+ * Las quincenas de gracia total se guardan con estado GRACIA y cuota 0.
  */
 @Entity
 @Table(name = "cuota", uniqueConstraints = @UniqueConstraint(name = "uk_cuota_venta_numero", columnNames = {"id_venta", "numero"}))
@@ -58,12 +59,19 @@ public class Installment {
     public Installment(ScheduleRow row) {
         this.number = row.number();
         this.dueDate = row.dueDate();
-        this.status = DebtStatus.PENDIENTE;
+        this.status = row.grace() ? DebtStatus.GRACIA : DebtStatus.PENDIENTE;
+        reschedule(row);
+    }
+
+    /** Reprograma la cuota con una fila nueva del plan, incluida su fecha (ModificarVenta). */
+    public void replan(ScheduleRow row) {
+        this.dueDate = row.dueDate();
         reschedule(row);
     }
 
     /** Aplica los montos de una fila del plan (al crear la cuota o al recalcularla por cambio de tasa). */
     public void reschedule(ScheduleRow row) {
+        if (row.grace() != isGrace()) this.status = row.grace() ? DebtStatus.GRACIA : DebtStatus.PENDIENTE;
         this.openingBalance = row.openingBalance();
         this.interest = row.interest();
         this.amortization = row.amortization();
@@ -75,13 +83,30 @@ public class Installment {
         return status == DebtStatus.PAGADA;
     }
 
+    /** Quincena de gracia total: no se paga (cuota 0) y no es una obligación. */
+    public boolean isGrace() {
+        return status == DebtStatus.GRACIA;
+    }
+
+    /** Pagada o de gracia: no queda nada por pagar en esta cuota. */
+    public boolean isSettled() {
+        return isPaid() || isGrace();
+    }
+
+    /** Días de atraso a una fecha (0 si está pagada, es de gracia o aún no vence). */
+    public int lateDaysOn(LocalDate today) {
+        if (isSettled() || !dueDate.isBefore(today)) return 0;
+        return (int) java.time.temporal.ChronoUnit.DAYS.between(dueDate, today);
+    }
+
     public void markPaid() {
         this.status = DebtStatus.PAGADA;
     }
 
-    /** PENDIENTE, PAGADA o EN_MORA (vencida y sin pagar) a una fecha. */
+    /** PENDIENTE, PAGADA, GRACIA o EN_MORA (vencida y sin pagar) a una fecha. */
     public DebtStatus statusOn(LocalDate today) {
         if (isPaid()) return DebtStatus.PAGADA;
+        if (isGrace()) return DebtStatus.GRACIA;
         return dueDate.isBefore(today) ? DebtStatus.EN_MORA : DebtStatus.PENDIENTE;
     }
 }

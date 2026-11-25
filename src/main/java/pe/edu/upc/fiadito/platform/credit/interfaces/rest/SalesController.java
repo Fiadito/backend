@@ -10,6 +10,8 @@ import org.springframework.web.bind.annotation.*;
 import pe.edu.upc.fiadito.platform.catalog.interfaces.acl.CatalogContextFacade;
 import pe.edu.upc.fiadito.platform.credit.domain.model.aggregates.CreditSale;
 import pe.edu.upc.fiadito.platform.credit.domain.model.commands.ChangeSaleRateCommand;
+import pe.edu.upc.fiadito.platform.credit.domain.model.commands.ModifySaleCommand;
+import pe.edu.upc.fiadito.platform.credit.domain.model.commands.SimulateSaleChangeCommand;
 import pe.edu.upc.fiadito.platform.credit.domain.model.commands.RegisterSaleCommand;
 import pe.edu.upc.fiadito.platform.credit.domain.model.commands.SimulateSaleCommand;
 import pe.edu.upc.fiadito.platform.credit.domain.services.CreditSaleCommandService;
@@ -57,6 +59,22 @@ public class SalesController {
     public SaleResource changeRate(@AuthenticationPrincipal CurrentUser user, @PathVariable Long id, @RequestBody ChangeRateResource body) {
         var sale = commandService.handle(new ChangeSaleRateCommand(user.businessId(), id, body.periodoTasa(), body.valorTasa()),
                 user.userId(), user.name());
+        return toResource(user.businessId(), sale);
+    }
+
+    @Operation(summary = "Simula cambios en una venta registrada (capital, fecha, modalidad, cuotas, gracia y tasa) y la mora a una fecha, sin guardar")
+    @PostMapping("/ventas/{id}/simulacion")
+    public ChangeSimulationResource simulateChange(@AuthenticationPrincipal CurrentUser user, @PathVariable Long id,
+                                                   @RequestBody SaleChangeResource body) {
+        var sale = find(user, id);
+        var change = commandService.handle(new SimulateSaleChangeCommand(user.businessId(), id, body.toRequest()));
+        return ChangeSimulationResource.from(sale, change, dates.today(), body.fechaPagoSimulada(), body.lateRate());
+    }
+
+    @Operation(summary = "Aplica los cambios a una venta registrada: todo si no hay pagos; solo tasa y cuotas pendientes si ya hay cuotas pagadas")
+    @PutMapping("/ventas/{id}")
+    public SaleResource modify(@AuthenticationPrincipal CurrentUser user, @PathVariable Long id, @RequestBody SaleChangeResource body) {
+        var sale = commandService.handle(new ModifySaleCommand(user.businessId(), id, body.toRequest()), user.userId(), user.name());
         return toResource(user.businessId(), sale);
     }
 

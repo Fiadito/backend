@@ -14,6 +14,8 @@ import java.util.List;
  * i = TEQ (tasa efectiva quincenal de la venta); C = P · i / (1 − (1 + i)^−n).
  * Por cuota: I_k = SI_k · i; A_k = C − I_k; SF_k = SI_k − A_k; SI_k+1 = SF_k.
  * La última cuota amortiza el saldo pendiente (A_n = SI_n) y absorbe el redondeo.
+ * Periodo de gracia total (g quincenas, dentro de las n): en esas quincenas no se paga (cuota 0) y el interés se
+ * capitaliza (SF_k = SI_k + I_k); la cuota fija se calcula sobre el saldo capitalizado con las n − g quincenas restantes.
  */
 public final class InstallmentSchedule {
 
@@ -42,20 +44,42 @@ public final class InstallmentSchedule {
     }
 
     public static List<ScheduleRow> build(BigDecimal principal, BigDecimal periodRate, LocalDate firstPaymentDate, int count) {
-        return build(principal, periodRate, dueDates(firstPaymentDate, count));
+        return build(principal, periodRate, dueDates(firstPaymentDate, count), 0);
     }
 
-    /** Plan para un saldo y unas fechas dadas (también se usa al recalcular las cuotas pendientes). */
+    public static List<ScheduleRow> build(BigDecimal principal, BigDecimal periodRate, LocalDate firstPaymentDate, int count, int graceCount) {
+        return build(principal, periodRate, dueDates(firstPaymentDate, count), graceCount);
+    }
+
+    /** Plan sin gracia para un saldo y unas fechas dadas (se usa al recalcular las cuotas pendientes). */
     public static List<ScheduleRow> build(BigDecimal principal, BigDecimal periodRate, List<LocalDate> dueDates) {
+        return build(principal, periodRate, dueDates, 0);
+    }
+
+    /**
+     * Plan para un saldo y unas fechas dadas, con las primeras graceCount quincenas de gracia total.
+     * Los números de cuota empiezan en 1 (las quincenas de gracia también se numeran).
+     */
+    public static List<ScheduleRow> build(BigDecimal principal, BigDecimal periodRate, List<LocalDate> dueDates, int graceCount) {
         int count = dueDates.size();
-        var fixed = fixedInstallment(principal, periodRate, count);
+        if (graceCount < 0 || graceCount >= count) throw new IllegalArgumentException("El periodo de gracia debe ser menor que el número de cuotas.");
         var rows = new ArrayList<ScheduleRow>();
         var balance = Rounding.money(principal);
-        for (int k = 1; k <= count; k++) {
+        for (int k = 1; k <= graceCount; k++) {
+            var interest = Rounding.money(balance.multiply(periodRate));
+            var closing = Rounding.money(balance.add(interest));
+            var zero = Rounding.money(BigDecimal.ZERO);
+            rows.add(new ScheduleRow(k, dueDates.get(k - 1), balance, interest, zero, zero, closing, true));
+            balance = closing;
+        }
+        int amortizing = count - graceCount;
+        var fixed = fixedInstallment(balance, periodRate, amortizing);
+        for (int k = graceCount + 1; k <= count; k++) {
             var interest = Rounding.money(balance.multiply(periodRate));
             var amortization = k == count ? balance : fixed.subtract(interest);
             var closing = Rounding.money(balance.subtract(amortization));
-            rows.add(new ScheduleRow(k, dueDates.get(k - 1), balance, interest, amortization, Rounding.money(amortization.add(interest)), closing));
+            rows.add(new ScheduleRow(k, dueDates.get(k - 1), balance, interest, amortization, Rounding.money(amortization.add(interest)),
+                    closing, false));
             balance = closing;
         }
         return rows;

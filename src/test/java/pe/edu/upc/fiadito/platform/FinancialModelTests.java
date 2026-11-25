@@ -5,6 +5,7 @@ import pe.edu.upc.fiadito.platform.billing.domain.model.valueobjects.LateInteres
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.CreditPolicy;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.InstallmentSchedule;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.PaymentCalendar;
+import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.PaymentMode;
 import pe.edu.upc.fiadito.platform.credit.domain.model.valueobjects.ScheduleRow;
 import pe.edu.upc.fiadito.platform.shared.domain.model.valueobjects.EffectiveRate;
 import pe.edu.upc.fiadito.platform.shared.domain.model.valueobjects.RatePeriod;
@@ -118,5 +119,45 @@ class FinancialModelTests {
         assertThat(rows.getFirst().amount()).isEqualByComparingTo("338.43");
         assertThat(rows.get(1).amortization()).isEqualByComparingTo("333.33");
         assertThat(rows.get(2).amortization()).isEqualByComparingTo("335.87");
+    }
+
+    @Test
+    void graciaTotalCapitalizaElInteresYLuegoCuotaFija() {
+        // S/ 449 a TEA 24 % (TEQ 0.009003262), 6 cuotas con 2 quincenas de gracia total
+        var teq = new EffectiveRate(RatePeriod.TEA, new BigDecimal("0.24")).toPeriod(RatePeriod.TEQ);
+        var rows = InstallmentSchedule.build(new BigDecimal("449.00"), teq, LocalDate.of(2026, 10, 30), 6, 2);
+        assertThat(rows).hasSize(6);
+        // Quincenas 1 y 2: cuota 0, el interés se suma al saldo
+        assertThat(rows.get(0).grace()).isTrue();
+        assertThat(rows.get(0).amount()).isEqualByComparingTo("0.00");
+        assertThat(rows.get(0).interest()).isEqualByComparingTo("4.04");
+        assertThat(rows.get(0).closingBalance()).isEqualByComparingTo("453.04");
+        assertThat(rows.get(1).interest()).isEqualByComparingTo("4.08");
+        assertThat(rows.get(1).closingBalance()).isEqualByComparingTo("457.12");
+        // Cuotas 3 a 6: cuota fija sobre el saldo capitalizado con 4 quincenas
+        assertThat(rows.get(2).grace()).isFalse();
+        assertThat(rows.get(2).openingBalance()).isEqualByComparingTo("457.12");
+        assertThat(rows.get(2).amount()).isEqualByComparingTo("116.86");
+        assertThat(rows.get(2).interest()).isEqualByComparingTo("4.12");
+        assertThat(rows.get(5).amount()).isEqualByComparingTo("116.88");   // la última absorbe el redondeo
+        assertThat(rows.get(5).closingBalance()).isEqualByComparingTo("0.00");
+        assertThat(rows.get(3).dueDate()).isEqualTo(LocalDate.of(2026, 12, 15));
+        assertThat(sum(rows, ScheduleRow::interest)).isEqualByComparingTo("18.46");
+        assertThat(sum(rows, ScheduleRow::amount)).isEqualByComparingTo("467.46");
+    }
+
+    @Test
+    void reglasDelPeriodoDeGracia() {
+        assertThat(CreditPolicy.graceError(PaymentMode.CUOTAS, 6, 2)).isNull();
+        assertThat(CreditPolicy.graceError(PaymentMode.CUOTAS, 6, 3)).isNotNull();
+        assertThat(CreditPolicy.graceError(PaymentMode.CUOTAS, 2, 2)).isNotNull();
+        assertThat(CreditPolicy.graceError(PaymentMode.PAGO_UNICO, 1, 1)).isNotNull();
+    }
+
+    @Test
+    void diasDeAtraso() {
+        assertThat(LateInterest.lateDays(LocalDate.of(2026, 10, 30), LocalDate.of(2026, 11, 4))).isEqualTo(5);
+        assertThat(LateInterest.lateDays(LocalDate.of(2026, 10, 30), LocalDate.of(2026, 10, 30))).isZero();
+        assertThat(LateInterest.lateDays(LocalDate.of(2026, 10, 30), LocalDate.of(2026, 10, 20))).isZero();
     }
 }

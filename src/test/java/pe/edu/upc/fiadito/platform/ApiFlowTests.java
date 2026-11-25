@@ -215,4 +215,108 @@ class ApiFlowTests {
         send("POST", token, "/api/v1/productos", "{\"tipo\":\"COMBO\",\"descripcion\":\"Combo raro\",\"marca\":\"Fuerza Norte\","
                 + "\"precioLista\":150,\"items\":[{\"idProducto\":1,\"cantidad\":10}]}", status().isBadRequest());
     }
+
+    @Test
+    @Order(6)
+    void periodoDeGraciaTotal_yDiasDeAtraso() throws Exception {
+        var token = login("josue.flores@fuerzanorte.pe", "Fiadito2026!");
+
+        // Venta de Valeria (datos iniciales): S/ 449, 6 cuotas a TEA 24 %, 2 quincenas de gracia total
+        JsonNode found = null;
+        for (var v : getJson(token, "/api/v1/ventas?idSocio=" + memberId(token, "30567891"))) if (v.get("nGracia").asInt() == 2) found = v;
+        assertThat(found).isNotNull();
+        var valeriaSale = found;
+        assertThat(valeriaSale.get("nGracia").asInt()).isEqualTo(2);
+        assertThat(valeriaSale.get("cuota").decimalValue()).isEqualByComparingTo("116.86");
+        assertThat(valeriaSale.get("interesTotal").decimalValue()).isEqualByComparingTo("18.46");
+        var cuotas = valeriaSale.get("cuotas");
+        assertThat(cuotas.get(0).get("estado").asText()).isEqualTo("GRACIA");          // 30/10 ya pasó, pero no está en mora
+        assertThat(cuotas.get(0).get("gracia").asBoolean()).isTrue();
+        assertThat(cuotas.get(0).get("montoCuota").decimalValue()).isEqualByComparingTo("0.00");
+        assertThat(cuotas.get(1).get("saldoFinal").decimalValue()).isEqualByComparingTo("457.12");
+        assertThat(cuotas.get(2).get("estado").asText()).isEqualTo("PENDIENTE");
+        assertThat(cuotas.get(2).get("montoCuota").decimalValue()).isEqualByComparingTo("116.86");
+
+        // Las quincenas de gracia no son obligaciones: Valeria solo debe las cuotas 3 a 6
+        var obligations = getJson(token, "/api/v1/obligaciones?estado=PENDIENTE");
+        var valeriaObligations = new java.util.ArrayList<JsonNode>();
+        obligations.forEach(o -> { if (o.get("idVenta").asLong() == valeriaSale.get("id").asLong()) valeriaObligations.add(o); });
+        assertThat(valeriaObligations).extracting(o -> o.get("numero").asInt()).containsExactly(3, 4, 5, 6);
+
+        // Días de atraso: el pago único de Diego venció el 30/10 y hoy (fecha del sistema) es 04/11 → 5 días
+        var diego = new java.util.ArrayList<JsonNode>();
+        obligations.forEach(o -> { if (o.get("nombreSocio").asText().startsWith("Diego")) diego.add(o); });
+        assertThat(diego).singleElement().satisfies(o -> {
+            assertThat(o.get("estado").asText()).isEqualTo("EN_MORA");
+            assertThat(o.get("diasAtraso").asInt()).isEqualTo(5);
+        });
+
+        // Cambiar la tasa sin cuotas pagadas recalcula todo el plan, también el interés capitalizado en la gracia
+        var changed = send("PATCH", token, "/api/v1/ventas/" + valeriaSale.get("id").asLong() + "/tasa",
+                "{\"periodoTasa\":\"TEA\",\"valorTasa\":0.20}", status().isOk());
+        assertThat(changed.get("cuotas").get(0).get("estado").asText()).isEqualTo("GRACIA");
+        assertThat(changed.get("cuotas").get(1).get("saldoFinal").decimalValue()).isEqualByComparingTo("455.87");
+        assertThat(changed.get("cuota").decimalValue()).isEqualByComparingTo("116.15");
+
+        // Simulación con gracia y sus validaciones
+        long carlaId = memberId(token, "72458813");
+        long wheyId = productId(token, "Proteína Gold Standard 100% Whey 5 lb");
+        var body = "{\"idSocio\":" + carlaId + ",\"idProducto\":" + wheyId + ",\"cantidad\":1,\"fechaHoraCompra\":\"2026-10-22T16:00\","
+                + "\"modalidad\":\"CUOTAS\",\"nCuotas\":6,\"periodoTasa\":\"TEA\",\"valorTasa\":0.24,\"nGracia\":";
+        var simulation = send("POST", token, "/api/v1/ventas/simulacion", body + "2}", status().isOk());
+        assertThat(simulation.get("errores")).isEmpty();
+        assertThat(simulation.get("cuota").decimalValue()).isEqualByComparingTo("116.86");
+        assertThat(simulation.get("cronograma").get(1).get("gracia").asBoolean()).isTrue();
+        assertThat(send("POST", token, "/api/v1/ventas/simulacion", body + "3}", status().isOk()).get("errores").toString())
+                .contains("gracia");
+        assertThat(send("POST", token, "/api/v1/ventas/simulacion", body.replace("\"nCuotas\":6", "\"nCuotas\":2") + "2}", status().isOk())
+                .get("errores").toString()).contains("gracia");
+        send("POST", token, "/api/v1/ventas", body + "3}", status().isBadRequest());
+    }
+
+    @Test
+    @Order(7)
+    void modificarVentaRegistrada_conSimulacionPrevia() throws Exception {
+        var token = login("josue.flores@fuerzanorte.pe", "Fiadito2026!");
+
+        // Luis ya pagó la cuota 1: solo se pueden cambiar la tasa y el número de cuotas pendientes
+        var luisSale = getJson(token, "/api/v1/ventas?idSocio=" + memberId(token, "70984512")).get(0);
+        long luisId = luisSale.get("id").asLong();
+        var sim = send("POST", token, "/api/v1/ventas/" + luisId + "/simulacion",
+                "{\"nCuotas\":6,\"periodoTasa\":\"TEA\",\"valorTasa\":0.25,\"fechaPagoSimulada\":\"2026-12-05\",\"valorTasaMora\":0.70}",
+                status().isOk());
+        assertThat(sim.get("errores")).isEmpty();
+        assertThat(sim.get("cambioCompleto").asBoolean()).isFalse();
+        assertThat(sim.get("cronograma")).hasSize(6);
+        assertThat(sim.get("cronograma").get(0).get("pagada").asBoolean()).isTrue();
+        assertThat(sim.get("cronograma").get(0).get("montoCuota").decimalValue()).isEqualByComparingTo("64.66");
+        assertThat(sim.get("moraTotal").decimalValue()).isPositive();                       // mora simulada al 05/12 con TEA 70 %
+        // La simulación no guarda nada
+        assertThat(getJson(token, "/api/v1/ventas/" + luisId).get("nCuotas").asInt()).isEqualTo(8);
+        // Con pagos, el capital ya no se puede cambiar
+        assertThat(send("POST", token, "/api/v1/ventas/" + luisId + "/simulacion", "{\"cantidad\":3}", status().isOk())
+                .get("errores").toString()).contains("Ya hay cuotas pagadas");
+        var applied = send("PUT", token, "/api/v1/ventas/" + luisId, "{\"nCuotas\":6,\"periodoTasa\":\"TEA\",\"valorTasa\":0.25}",
+                status().isOk());
+        assertThat(applied.get("nCuotas").asInt()).isEqualTo(6);
+        assertThat(applied.get("cuotas")).hasSize(6);
+        assertThat(applied.get("cuota").decimalValue()).isEqualByComparingTo(sim.get("nuevo").get("cuota").decimalValue());
+
+        // Valeria aún no paga nada: se puede cambiar todo (capital, cuotas, gracia, tasa)
+        JsonNode found = null;
+        for (var v : getJson(token, "/api/v1/ventas?idSocio=" + memberId(token, "30567891"))) if (v.get("nGracia").asInt() == 2) found = v;
+        long valeriaId = found.get("id").asLong();
+        long wheyId = productId(token, "Proteína Gold Standard 100% Whey 2 lb sabor Double Rich Chocolate");
+        var body = "{\"idProducto\":" + wheyId + ",\"cantidad\":2,\"nCuotas\":4,\"nGracia\":0,\"periodoTasa\":\"TEM\",\"valorTasa\":0.015}";
+        var full = send("POST", token, "/api/v1/ventas/" + valeriaId + "/simulacion", body, status().isOk());
+        assertThat(full.get("cambioCompleto").asBoolean()).isTrue();
+        assertThat(full.get("nuevo").get("monto").decimalValue()).isEqualByComparingTo("458.00");
+        var changed = send("PUT", token, "/api/v1/ventas/" + valeriaId, body, status().isOk());
+        assertThat(changed.get("monto").decimalValue()).isEqualByComparingTo("458.00");
+        assertThat(changed.get("nGracia").asInt()).isZero();
+        assertThat(changed.get("cuotas")).hasSize(4);
+        assertThat(changed.get("cuota").decimalValue()).isEqualByComparingTo(full.get("nuevo").get("cuota").decimalValue());
+        // Un cambio inválido no se aplica
+        send("PUT", token, "/api/v1/ventas/" + valeriaId, "{\"nGracia\":3}", status().isBadRequest());
+    }
 }

@@ -53,6 +53,13 @@ public record Obligation(CreditSale sale, Installment installment, Payment payme
         return payment != null || (installment != null ? installment.isPaid() : sale.isPaid());
     }
 
+    /** Días de atraso: si ya se pagó, los del pago; si está vencida, desde el vencimiento hasta hoy; si no, 0. */
+    public int lateDaysOn(LocalDate today) {
+        if (payment != null) return payment.getLateDays() == null ? 0 : payment.getLateDays();
+        if (isPaid() || !dueDate().isBefore(today)) return 0;
+        return (int) java.time.temporal.ChronoUnit.DAYS.between(dueDate(), today);
+    }
+
     public DebtStatus statusOn(LocalDate today) {
         if (isPaid()) return DebtStatus.PAGADA;
         return dueDate().isBefore(today) ? DebtStatus.EN_MORA : DebtStatus.PENDIENTE;

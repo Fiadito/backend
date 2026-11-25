@@ -46,6 +46,7 @@ public class DatabaseConstraintsInitializer {
         CONSTRAINTS.put("ck_combo_item_cantidad", "ALTER TABLE combo_item ADD CONSTRAINT ck_combo_item_cantidad CHECK (cantidad >= 1)");
         CONSTRAINTS.put("ck_venta_monto", "ALTER TABLE venta ADD CONSTRAINT ck_venta_monto CHECK (monto BETWEEN 400 AND 1000)");
         CONSTRAINTS.put("ck_venta_cuotas", "ALTER TABLE venta ADD CONSTRAINT ck_venta_cuotas CHECK (n_cuotas BETWEEN 1 AND 8)");
+        CONSTRAINTS.put("ck_venta_gracia", "ALTER TABLE venta ADD CONSTRAINT ck_venta_gracia CHECK (n_gracia IS NULL OR (n_gracia BETWEEN 0 AND 2 AND n_gracia < n_cuotas))");
         CONSTRAINTS.put("ck_venta_periodo", "ALTER TABLE venta ADD CONSTRAINT ck_venta_periodo CHECK (periodo_tasa IN ('TEA','TES','TET','TEM','TEQ'))");
         CONSTRAINTS.put("ck_venta_tasa", "ALTER TABLE venta ADD CONSTRAINT ck_venta_tasa CHECK (valor_tasa > 0)");
         CONSTRAINTS.put("ck_pago_medio", "ALTER TABLE pago ADD CONSTRAINT ck_pago_medio CHECK (medio_pago IN ('EFECTIVO','YAPE','PLIN','TRANSFERENCIA'))");

@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** Arma las obligaciones (cuotas y pagos únicos) de un conjunto de ventas con sus pagos. */
+/** Arma las obligaciones (cuotas y pagos únicos) de un conjunto de ventas con sus pagos. Las quincenas de gracia no se pagan. */
 final class ObligationBuilder {
 
     private ObligationBuilder() {
@@ -18,7 +18,7 @@ final class ObligationBuilder {
         var result = new ArrayList<Obligation>();
         for (var sale : sales) {
             if (sale.isInInstallments()) {
-                sale.getInstallments().forEach(installment -> result.add(new Obligation(sale, installment,
+                sale.getInstallments().stream().filter(installment -> !installment.isGrace()).forEach(installment -> result.add(new Obligation(sale, installment,
                         payments.stream().filter(p -> installment.getId().equals(p.getInstallmentId())).findFirst().orElse(null))));
             } else {
                 result.add(new Obligation(sale, null,
