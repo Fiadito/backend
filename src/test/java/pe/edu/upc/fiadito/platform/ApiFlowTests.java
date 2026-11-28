@@ -10,6 +10,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import pe.edu.upc.fiadito.platform.credit.infrastructure.persistence.jpa.LastInstallmentRoundingFixer;
+
+import java.math.BigDecimal;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 
@@ -30,6 +34,10 @@ class ApiFlowTests {
     private MockMvc mvc;
     @Autowired
     private ObjectMapper json;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private LastInstallmentRoundingFixer roundingFixer;
 
     private String login(String email, String password) throws Exception {
         var body = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
@@ -318,5 +326,31 @@ class ApiFlowTests {
         assertThat(changed.get("cuota").decimalValue()).isEqualByComparingTo(full.get("nuevo").get("cuota").decimalValue());
         // Un cambio inválido no se aplica
         send("PUT", token, "/api/v1/ventas/" + valeriaId, "{\"nGracia\":3}", status().isBadRequest());
+    }
+
+    @Test
+    @Order(8)
+    void planesGuardadosConElCalculoAnterior_quedanConCuotaConstante() {
+        // Simula una venta guardada antes del cambio: la última cuota pendiente absorbía el redondeo (+0.02)
+        var saleId = jdbc.queryForObject("""
+                SELECT c.id_venta FROM cuota c WHERE c.estado = 'PENDIENTE'
+                  AND c.numero = (SELECT MAX(x.numero) FROM cuota x WHERE x.id_venta = c.id_venta)
+                  AND EXISTS (SELECT 1 FROM cuota p WHERE p.id_venta = c.id_venta AND p.numero = c.numero - 1 AND p.estado <> 'GRACIA')
+                ORDER BY c.id_venta LIMIT 1""", Long.class);
+        var before = jdbc.queryForMap("SELECT interes_total, total_a_pagar FROM venta WHERE id_venta = ?", saleId);
+        var maxNumber = jdbc.queryForObject("SELECT MAX(numero) FROM cuota WHERE id_venta = ?", Integer.class, saleId);
+        jdbc.update("UPDATE cuota SET monto_cuota = monto_cuota + 0.02, interes = interes + 0.02 WHERE id_venta = ? AND numero = ?", saleId, maxNumber);
+        jdbc.update("UPDATE venta SET interes_total = interes_total + 0.02, total_a_pagar = total_a_pagar + 0.02 WHERE id_venta = ?", saleId);
+
+        assertThat(roundingFixer.fix()).isEqualTo(1);
+        var last = jdbc.queryForMap("SELECT monto_cuota, saldo_final FROM cuota WHERE id_venta = ? AND numero = ?", saleId, maxNumber);
+        var previous = jdbc.queryForObject("SELECT monto_cuota FROM cuota WHERE id_venta = ? AND numero = ?", BigDecimal.class, saleId, maxNumber - 1);
+        assertThat((BigDecimal) last.get("monto_cuota")).isEqualByComparingTo(previous);
+        assertThat((BigDecimal) last.get("saldo_final")).isEqualByComparingTo("0.00");
+        var after = jdbc.queryForMap("SELECT interes_total, total_a_pagar FROM venta WHERE id_venta = ?", saleId);
+        assertThat((BigDecimal) after.get("interes_total")).isEqualByComparingTo((BigDecimal) before.get("interes_total"));
+        assertThat((BigDecimal) after.get("total_a_pagar")).isEqualByComparingTo((BigDecimal) before.get("total_a_pagar"));
+        // Idempotente: una segunda vez no cambia nada
+        assertThat(roundingFixer.fix()).isZero();
     }
 }
