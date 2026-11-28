@@ -41,7 +41,7 @@ En Swagger: ejecuta `POST /api/v1/auth/login`, copia el `token` y pégalo en **A
 - **Tasa efectiva por venta** (no por socio): TEA, TES, TET, TEM o TEQ, cuya **TEA equivalente debe estar entre 15 % y 27 %**.
   Se puede cambiar después con `PATCH /ventas/{id}/tasa`: las cuotas pagadas no cambian y las pendientes se recalculan desde su saldo.
 - **Plan con interés (método francés, cuota fija)**: `i = TEQ = (1 + TEP)^(15/N) − 1`; `C = P · i / (1 − (1 + i)^−n)`;
-  `I_k = SI_k · i`; `A_k = C − I_k`. De 1 a 8 cuotas quincenales; la última cuota absorbe el redondeo. Un pago único lleva una quincena de interés.
+  `I_k = SI_k · i`; `A_k = C − I_k`. De 1 a 8 cuotas quincenales; la cuota es constante en todas las quincenas; en la última, la diferencia de redondeo a céntimos se ajusta en el interés para que el saldo final sea 0. Un pago único lleva una quincena de interés.
 - **Periodo de gracia total** (`nGracia`, de 0 a 2 quincenas, dentro de `nCuotas` y dejando al menos una cuota que pague): en esas
   quincenas no se paga (cuota 0, estado `GRACIA`) y el interés se capitaliza (`SF = SI + I`); la cuota fija se calcula sobre el saldo
   capitalizado con `n − g` quincenas. Las quincenas de gracia no son obligaciones (no aparecen en el corte ni en Registrar pago) y el

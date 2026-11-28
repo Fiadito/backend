@@ -64,12 +64,14 @@ class FinancialModelTests {
         assertThat(rows.getFirst().amortization()).isEqualByComparingTo("60.85");
         assertThat(rows.get(1).openingBalance()).isEqualByComparingTo("439.15");
         assertThat(rows.get(1).interest()).isEqualByComparingTo("3.35");
-        assertThat(rows.get(7).amount()).isEqualByComparingTo("64.70");
+        assertThat(rows).allSatisfy(row -> assertThat(row.amount()).isEqualByComparingTo("64.66"));   // cuota constante
+        assertThat(rows.get(7).amortization()).isEqualByComparingTo("64.21");
+        assertThat(rows.get(7).interest()).isEqualByComparingTo("0.45");   // ajuste de redondeo en el interés
         assertThat(rows.get(7).closingBalance()).isEqualByComparingTo("0.00");
         assertThat(rows.get(7).dueDate()).isEqualTo(LocalDate.of(2027, 1, 30));
         assertThat(sum(rows, ScheduleRow::amortization)).isEqualByComparingTo("500.00");
-        assertThat(sum(rows, ScheduleRow::interest)).isEqualByComparingTo("17.32");
-        assertThat(sum(rows, ScheduleRow::amount)).isEqualByComparingTo("517.32");
+        assertThat(sum(rows, ScheduleRow::interest)).isEqualByComparingTo("17.28");
+        assertThat(sum(rows, ScheduleRow::amount)).isEqualByComparingTo("517.28");
     }
 
     @Test
@@ -99,7 +101,7 @@ class FinancialModelTests {
         var rows = InstallmentSchedule.build(new BigDecimal("450.00"), TEA20.toPeriod(RatePeriod.TEQ), first, 8);
         assertThat(first).isEqualTo(LocalDate.of(2026, 11, 15));
         assertThat(rows.getFirst().amount()).isEqualByComparingTo("58.20");
-        assertThat(rows.get(7).amount()).isEqualByComparingTo("58.17");
+        assertThat(rows.get(7).amount()).isEqualByComparingTo("58.20");
         assertThat(rows.get(7).dueDate()).isEqualTo(LocalDate.of(2027, 2, 28));
     }
 
@@ -139,11 +141,11 @@ class FinancialModelTests {
         assertThat(rows.get(2).openingBalance()).isEqualByComparingTo("457.12");
         assertThat(rows.get(2).amount()).isEqualByComparingTo("116.86");
         assertThat(rows.get(2).interest()).isEqualByComparingTo("4.12");
-        assertThat(rows.get(5).amount()).isEqualByComparingTo("116.88");   // la última absorbe el redondeo
+        assertThat(rows.get(5).amount()).isEqualByComparingTo("116.86");   // cuota constante también en la última
         assertThat(rows.get(5).closingBalance()).isEqualByComparingTo("0.00");
         assertThat(rows.get(3).dueDate()).isEqualTo(LocalDate.of(2026, 12, 15));
-        assertThat(sum(rows, ScheduleRow::interest)).isEqualByComparingTo("18.46");
-        assertThat(sum(rows, ScheduleRow::amount)).isEqualByComparingTo("467.46");
+        assertThat(sum(rows, ScheduleRow::interest)).isEqualByComparingTo("18.44");
+        assertThat(sum(rows, ScheduleRow::amount)).isEqualByComparingTo("467.44");
     }
 
     @Test

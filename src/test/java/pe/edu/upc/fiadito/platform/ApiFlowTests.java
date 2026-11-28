@@ -100,15 +100,15 @@ class ApiFlowTests {
         long carlaId = memberId(token, "72458813"), luisId = memberId(token, "70984512");
         long creatinaId = productId(token, "Creatina monohidratada micronizada 600 g"); // S/ 250
 
-        // CP07: juego 1 con TEA 20 % → método francés: cuota S/ 64.66, interés total S/ 17.32
+        // CP07: juego 1 con TEA 20 % → método francés: cuota S/ 64.66, interés total S/ 17.28
         var sale = "{\"idSocio\":" + carlaId + ",\"idProducto\":" + creatinaId + ",\"cantidad\":2,\"fechaHoraCompra\":\"2026-10-05T10:00\","
                 + "\"modalidad\":\"CUOTAS\",\"nCuotas\":8,\"periodoTasa\":\"TEA\",\"valorTasa\":0.20}";
         send("POST", token, "/api/v1/ventas", sale.replace("0.20}", "0.60}"), status().isBadRequest()); // tasa fuera de 15–27 %
         var created = send("POST", token, "/api/v1/ventas", sale, status().isCreated());
         assertThat(created.get("cuota").decimalValue()).isEqualByComparingTo("64.66");
         assertThat(created.get("tasaQuincenal").decimalValue()).isEqualByComparingTo("0.007625660");
-        assertThat(created.get("interesTotal").decimalValue()).isEqualByComparingTo("17.32");
-        assertThat(created.get("totalAPagar").decimalValue()).isEqualByComparingTo("517.32");
+        assertThat(created.get("interesTotal").decimalValue()).isEqualByComparingTo("17.28");
+        assertThat(created.get("totalAPagar").decimalValue()).isEqualByComparingTo("517.28");
         assertThat(created.get("cuotas").get(0).get("interes").decimalValue()).isEqualByComparingTo("3.81");
         assertThat(created.get("cuotas").get(0).get("fechaVencimiento").asText()).isEqualTo("2026-10-15");
         assertThat(created.get("cuotas").get(7).get("fechaVencimiento").asText()).isEqualTo("2027-01-30");
@@ -163,15 +163,15 @@ class ApiFlowTests {
         assertThat(statement.get("socio").get("dni").asText()).isEqualTo("72458813");
         assertThat(statement.get("ventas")).hasSize(1);
         assertThat(statement.get("deudaCapital").decimalValue()).isEqualByComparingTo("500.00");
-        assertThat(statement.get("interesPendiente").decimalValue()).isEqualByComparingTo("17.32");
+        assertThat(statement.get("interesPendiente").decimalValue()).isEqualByComparingTo("17.28");
 
         // Cambio de tasa después de registrar la venta: se recalculan las cuotas pendientes (todas, porque Carla no pagó)
         send("PATCH", token, "/api/v1/ventas/" + carlaSale + "/tasa", "{\"periodoTasa\":\"TEA\",\"valorTasa\":0.30}", status().isBadRequest());
         var changed = send("PATCH", token, "/api/v1/ventas/" + carlaSale + "/tasa", "{\"periodoTasa\":\"TEA\",\"valorTasa\":0.27}", status().isOk());
         assertThat(changed.get("cuota").decimalValue()).isEqualByComparingTo("65.35");
-        assertThat(changed.get("interesTotal").decimalValue()).isEqualByComparingTo("22.77");
-        assertThat(changed.get("totalAPagar").decimalValue()).isEqualByComparingTo("522.77");
-        assertThat(changed.get("cuotas").get(7).get("montoCuota").decimalValue()).isEqualByComparingTo("65.32");
+        assertThat(changed.get("interesTotal").decimalValue()).isEqualByComparingTo("22.80");
+        assertThat(changed.get("totalAPagar").decimalValue()).isEqualByComparingTo("522.80");
+        assertThat(changed.get("cuotas").get(7).get("montoCuota").decimalValue()).isEqualByComparingTo("65.35");
 
         // Cambio de tasa con cuotas pagadas: Luis (cuotas 1 y 2 pagadas) pasa a TEA 27 % → 6 cuotas recalculadas desde S/ 377.84
         var luisChanged = send("PATCH", token, "/api/v1/ventas/" + luisSale + "/tasa", "{\"periodoTasa\":\"TEA\",\"valorTasa\":0.27}", status().isOk());
@@ -228,7 +228,7 @@ class ApiFlowTests {
         var valeriaSale = found;
         assertThat(valeriaSale.get("nGracia").asInt()).isEqualTo(2);
         assertThat(valeriaSale.get("cuota").decimalValue()).isEqualByComparingTo("116.86");
-        assertThat(valeriaSale.get("interesTotal").decimalValue()).isEqualByComparingTo("18.46");
+        assertThat(valeriaSale.get("interesTotal").decimalValue()).isEqualByComparingTo("18.44");
         var cuotas = valeriaSale.get("cuotas");
         assertThat(cuotas.get(0).get("estado").asText()).isEqualTo("GRACIA");          // 30/10 ya pasó, pero no está en mora
         assertThat(cuotas.get(0).get("gracia").asBoolean()).isTrue();

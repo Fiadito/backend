@@ -13,7 +13,8 @@ import java.util.List;
  * Servicio de dominio: plan de pagos en cuotas quincenales con interés compensatorio (método francés, cuota fija).
  * i = TEQ (tasa efectiva quincenal de la venta); C = P · i / (1 − (1 + i)^−n).
  * Por cuota: I_k = SI_k · i; A_k = C − I_k; SF_k = SI_k − A_k; SI_k+1 = SF_k.
- * La última cuota amortiza el saldo pendiente (A_n = SI_n) y absorbe el redondeo.
+ * La cuota es la misma en todas las quincenas. En la última, A_n = SI_n (el saldo queda en 0) e I_n = C − A_n: la
+ * diferencia de redondeo a céntimos (unos céntimos) se ajusta en el interés de la última cuota, no en la cuota.
  * Periodo de gracia total (g quincenas, dentro de las n): en esas quincenas no se paga (cuota 0) y el interés se
  * capitaliza (SF_k = SI_k + I_k); la cuota fija se calcula sobre el saldo capitalizado con las n − g quincenas restantes.
  */
@@ -76,7 +77,13 @@ public final class InstallmentSchedule {
         var fixed = fixedInstallment(balance, periodRate, amortizing);
         for (int k = graceCount + 1; k <= count; k++) {
             var interest = Rounding.money(balance.multiply(periodRate));
-            var amortization = k == count ? balance : fixed.subtract(interest);
+            var amortization = fixed.subtract(interest);
+            if (k == count) {
+                // Última cuota: amortiza todo el saldo y mantiene la cuota fija; el redondeo se ajusta en el interés.
+                amortization = balance;
+                var adjusted = fixed.subtract(balance);
+                interest = adjusted.signum() >= 0 ? adjusted : Rounding.money(BigDecimal.ZERO);
+            }
             var closing = Rounding.money(balance.subtract(amortization));
             rows.add(new ScheduleRow(k, dueDates.get(k - 1), balance, interest, amortization, Rounding.money(amortization.add(interest)),
                     closing, false));
