@@ -62,11 +62,19 @@
         </dependency>
 
         <!-- Base de datos MySQL 8 -->
-        <dependency>
+        <!-- <dependency>
             <groupId>com.mysql</groupId>
             <artifactId>mysql-connector-j</artifactId>
             <scope>runtime</scope>
+        </dependency>-->
+
+        <!-- Base de datos mariadb -->
+        <dependency>
+            <groupId>org.mariadb.jdbc</groupId>
+            <artifactId>mariadb-java-client</artifactId>
+            <scope>runtime</scope>
         </dependency>
+
 
         <dependency>
             <groupId>org.projectlombok</groupId>
